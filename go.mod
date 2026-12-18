@@ -1,4 +1,4 @@
-module github.com/madnikulin50/lowcode/agents/sdk
+module github.com/madnikulin50/pnp-agent-sdk
 
 go 1.25.0
 

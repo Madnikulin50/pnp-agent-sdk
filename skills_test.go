@@ -46,7 +46,10 @@ func TestSkillsPublishedOnMetaAndByHandle(t *testing.T) {
 		t.Fatalf("skill = %+v", sk)
 	}
 
-	resp3, _ := http.Get(srv.URL + "/api/skills/nope")
+	resp3, err := http.Get(srv.URL + "/api/skills/nope")
+	if err != nil {
+		t.Fatal(err)
+	}
 	defer resp3.Body.Close()
 	if resp3.StatusCode != http.StatusNotFound {
 		t.Fatalf("unknown skill status = %d", resp3.StatusCode)
