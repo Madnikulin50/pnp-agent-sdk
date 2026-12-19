@@ -38,4 +38,15 @@ CI агента отклоняет закоммиченные `replace`-дире
 
 Агенты живут в отдельных репозиториях `madnikulin50/pnp-<agent>` (backup, cmdb, invest, pto, stroykontrol, checkkit, calc-evm, scan-cidr, syslog). Матрица совместимости с платформой — `docs/agents/compatibility.md` в монорепе lowcode.
 
+## Несколько агентов рядом (локальная разработка)
+
+Общего compose «все агенты» нет — раскладка клонов у каждого своя. Поднимите только нужное рядом с платформой:
+
+```bash
+git clone https://github.com/Madnikulin50/pnp-backup && cd pnp-backup && make ddebug && docker compose up -d   # агент + MinIO
+cd ../pnp-cmdb && make ddebug && docker run --rm -d --name cmdb --cap-add NET_RAW --cap-add NET_ADMIN -p 8085:8085 pnp-cmdb:dev --listen=:8085 --api=http://host.docker.internal:3333
+```
+
+Платформа видит агенты через enroll (`AGENT_SHARED_SECRET`) или ручной `TOKEN` (см. README каждого агента). Порты не пересекайте: backup :8087, cmdb :8085, invest :8086, stroykontrol :8092, pto :8102 (host worker), syslog :8091.
+
 `Makefile.inc` в этом репозитории — эталон сборочной логики агентов; копия включается в каждый репозиторий агента.
