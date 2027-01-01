@@ -226,13 +226,52 @@ func (c *Client) Request(ctx context.Context, method, path string, body any) ([]
 		}
 		return nil, fmt.Errorf("API error %d: %s", resp.StatusCode, msg)
 	}
+	// Конверт ошибки на HTTP 200 (specs/010 US3): {"error": ...} — в т.ч.
+	// лицензионные отказы namespace_not_licensed / license_* агентам.
 	var envelope struct {
 		Response json.RawMessage `json:"response"`
+		Error    json.RawMessage `json:"error"`
 	}
-	if err := json.Unmarshal(raw, &envelope); err == nil && len(envelope.Response) > 0 {
-		return envelope.Response, nil
+	if err := json.Unmarshal(raw, &envelope); err == nil {
+		if len(envelope.Error) > 0 {
+			return nil, apiErrorFromEnvelope(resp.StatusCode, envelope.Error)
+		}
+		if len(envelope.Response) > 0 {
+			return envelope.Response, nil
+		}
 	}
 	return raw, nil
+}
+
+// APIError — типизированная ошибка конверта платформы (HTTP 200 {"error": ...}).
+type APIError struct {
+	Status  int
+	Code    string
+	Message string
+}
+
+func (e *APIError) Error() string {
+	if e.Code != "" {
+		return fmt.Sprintf("API error %d: %s: %s", e.Status, e.Code, e.Message)
+	}
+	return fmt.Sprintf("API error %d: %s", e.Status, e.Message)
+}
+
+func apiErrorFromEnvelope(status int, raw json.RawMessage) error {
+	var asObj struct {
+		Message string `json:"message"`
+		Meta    struct {
+			Code string `json:"code"`
+		} `json:"meta"`
+	}
+	if err := json.Unmarshal(raw, &asObj); err == nil && (asObj.Message != "" || asObj.Meta.Code != "") {
+		return &APIError{Status: status, Code: asObj.Meta.Code, Message: asObj.Message}
+	}
+	var asStr string
+	if err := json.Unmarshal(raw, &asStr); err == nil {
+		return &APIError{Status: status, Message: asStr}
+	}
+	return &APIError{Status: status, Message: strings.TrimSpace(string(raw))}
 }
 
 func unwrapSet[T any](raw []byte) ([]T, error) {
