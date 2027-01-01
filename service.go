@@ -32,6 +32,10 @@ type Service struct {
 	syncOps   map[string]bool
 	extraAPI  func(chi.Router)
 	extraRoot func(chi.Router)
+
+	// lease — проверка разрешений вызова (permit, specs/010 US3).
+	leaseOptions LeaseOptions
+	leaseMW      func(http.Handler) http.Handler
 }
 
 func New(cfg Config) *Service {
@@ -46,6 +50,8 @@ func New(cfg Config) *Service {
 		callback: NewCallback(),
 		syncOps:  map[string]bool{},
 	}
+	s.leaseOptions = LeaseOptionsFromEnv(cfg.Handle)
+	s.leaseMW = RequireLicenseLease(s.leaseOptions, cfg.Handle)
 	if cfg.CortezaAPI != "" {
 		s.compose = NewClient(cfg.CortezaAPI, cfg.Token, cfg.NamespaceID).WithSlug(cfg.Slug)
 	}
@@ -102,13 +108,15 @@ func (s *Service) Meta() Meta {
 		comps = append(comps, d)
 	}
 	return Meta{
-		Handle:       s.cfg.Handle,
-		Name:         s.cfg.Name,
-		Version:      s.cfg.Version,
-		PublicURL:    s.cfg.PublicURL,
-		Components:   comps,
-		Capabilities: CapabilitiesOf(s.comps),
-		Skills:       s.skillInfos(),
+		Handle:               s.cfg.Handle,
+		Name:                 s.cfg.Name,
+		Version:              s.cfg.Version,
+		PublicURL:            s.cfg.PublicURL,
+		Components:           comps,
+		Capabilities:         CapabilitiesOf(s.comps),
+		Skills:               s.skillInfos(),
+		LicenseLease:         licenseLeaseSupport(s),
+		LicenseLeaseRequired: s.leaseOptions.Required,
 	}
 }
 
@@ -128,15 +136,19 @@ func (s *Service) Router() chi.Router {
 }
 
 func (s *Service) mountAPI(r chi.Router) {
+	if s.leaseMW == nil {
+		s.leaseOptions = LeaseOptionsFromEnv(s.cfg.Handle)
+		s.leaseMW = RequireLicenseLease(s.leaseOptions, s.cfg.Handle)
+	}
 	r.Get("/health", s.healthHTTP)
 	r.Get("/meta", s.metaHTTP)
 	r.Get("/skills/{handle}", s.skillHTTP)
 	r.Post("/register", s.registerHTTP)
-	r.Post("/jobs", s.startJobHTTP)
+	r.Post("/jobs", s.leaseMW(http.HandlerFunc(s.startJobHTTP)).ServeHTTP)
 	r.Get("/jobs", s.listJobsHTTP)
 	r.Get("/jobs/{jobID}/items", s.itemsHTTP)
 	r.Get("/jobs/{jobID}", s.getJobHTTP)
-	r.Post("/call/{op}", s.callHTTP)
+	r.Post("/call/{op}", s.leaseMW(http.HandlerFunc(s.callHTTP)).ServeHTTP)
 
 	aliases := append([]alias(nil), s.aliases...)
 	sort.SliceStable(aliases, func(i, j int) bool {
@@ -155,6 +167,12 @@ func (s *Service) mountAPI(r chi.Router) {
 		h := func(w http.ResponseWriter, r *http.Request) {
 			s.startJobHTTPOp(w, r, a.Operation)
 		}
+		if a.Operation != "" && s.leaseMW != nil {
+			leaseH := s.leaseMW(http.HandlerFunc(h))
+			h = func(w http.ResponseWriter, r *http.Request) {
+				leaseH.ServeHTTP(w, r)
+			}
+		}
 		switch a.Method {
 		case http.MethodGet:
 			if a.Operation == "" {
@@ -166,10 +184,16 @@ func (s *Service) mountAPI(r chi.Router) {
 			r.Method(a.Method, p, http.HandlerFunc(h))
 		}
 	}
+	// Probe проверки permit (specs/010 US3): POST /license-lease/verify.
+	MountLicenseLeaseProbe(r, "/license-lease/verify", s.leaseOptions, s.cfg.Handle)
+
 	if s.extraAPI != nil {
 		s.extraAPI(r)
 	}
 }
+
+// licenseLeaseSupport — поддержка permit (SDK её реализует).
+func licenseLeaseSupport(_ *Service) string { return "LICLEASE1" }
 
 func (s *Service) Listen(ctx context.Context) error {
 	if ctx == nil {
@@ -184,6 +208,9 @@ func (s *Service) Listen(ctx context.Context) error {
 	}
 	if s.cfg.Heartbeat.Module != "" && s.cfg.Heartbeat.Interval > 0 && s.compose != nil {
 		go s.heartbeatLoop(ctx)
+	}
+	if err := ValidateLicenseLeaseEnv(LeaseOptionsFromEnv(s.cfg.Handle)); err != nil {
+		return err
 	}
 	srv := &http.Server{Addr: s.cfg.Listen, Handler: s.Router()}
 	errCh := make(chan error, 1)

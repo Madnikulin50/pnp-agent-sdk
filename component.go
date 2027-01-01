@@ -56,6 +56,9 @@ type Meta struct {
 	Components   []Descriptor `json:"components"`
 	Capabilities []string     `json:"capabilities"`
 	Skills       []SkillInfo  `json:"skills,omitempty"`
+	// LicenseLease / LicenseLeaseRequired — поддержка проверки permit (US3).
+	LicenseLease         string `json:"licenseLease,omitempty"`
+	LicenseLeaseRequired bool   `json:"licenseLeaseRequired,omitempty"`
 }
 
 // Component is the RuleGo-style unit: Type/New/Init/OnMsg/Destroy.
